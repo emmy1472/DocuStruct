@@ -279,7 +279,7 @@ async function openDoc(id, tab) {
   try {
     state.current = await api(`/api/documents/${id}`);
   } catch (e) { $("#view").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
-  history.replaceState(null, "", `#${id}`);
+  history.replaceState(null, "", location.search + `#${id}`);
   renderDocs(); renderDoc();
 }
 
@@ -510,7 +510,10 @@ function renderEmpty() {
   } catch (e) { $("#docs").innerHTML = `<li class="err">${esc(e.message)}</li>`; }
   const wanted = location.hash.slice(1);
   const first = state.docs.find(d => d.id === wanted) || state.docs.find(d => d.status === "ready") || state.docs[0];
-  first ? openDoc(first.id) : renderEmpty();
+  if (!first) return renderEmpty();
+  await openDoc(first.id);
+  const q = new URLSearchParams(location.search).get("ask");  // shareable links: /?ask=your+question
+  if (q && state.current?.status === "ready") ask(q);
 })();
 </script>
 </body>
