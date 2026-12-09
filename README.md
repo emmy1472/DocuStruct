@@ -1,110 +1,99 @@
 # DocuStruct
 
-**Agentic document ingestion and structured knowledge extraction, with retrieval-augmented Q&A and page-level citations.**
+**Upload a PDF. Get its structure. Ask it questions and get answers cited to the page.**
 
-![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+**Live demo: [docustruct.vercel.app](https://docustruct.vercel.app)** · API docs: [/docs](https://docustruct.vercel.app/docs)
+
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
-![Qdrant](https://img.shields.io/badge/Qdrant-vector%20DB-DC244C)
-![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
-![CI](https://github.com/emmy1472/DocuStruct/actions/workflows/ci.yml/badge.svg)
+![Gemini](https://img.shields.io/badge/Google%20Gemini-8E75B2?logo=googlegemini&logoColor=white)
+![Postgres + pgvector](https://img.shields.io/badge/Postgres-pgvector-4169E1?logo=postgresql&logoColor=white)
+![tests](https://github.com/emmy1472/DocuStruct/actions/workflows/tests.yml/badge.svg)
 
-DocuStruct turns long PDF documents (technical manuals, specs, reports) into **structured, queryable knowledge**. Upload a PDF and the pipeline parses it page by page, uses an LLM to extract entities, relationships and tables into a strict schema, embeds every chunk into a vector database, and lets you ask natural-language questions that are answered **only from the document**, with citations back to the source page.
+![DocuStruct screenshot](docs/screenshot.jpg)
 
-## Features
+DocuStruct turns long PDFs (technical manuals, specs, papers, policies) into structured, queryable knowledge:
 
-- **PDF parsing with layout awareness.** PyMuPDF splits documents into page chunks and detects section headings heuristically.
-- **Schema-enforced LLM extraction.** Google Gemini returns JSON that is validated against Pydantic models (`Entity`, `Relationship`, `ExtractedTable`), so the output is predictable and type-safe.
-- **Vector indexing.** Each chunk is embedded (`text-embedding-004`, 768-dim) and stored in Qdrant with page and section metadata.
-- **RAG query endpoint.** Retrieves the top matching chunks, optionally filtered to a single document, and generates a grounded answer with page citations.
-- **Asynchronous processing.** Uploads return `202 Accepted` immediately. Parsing and indexing run in the background, and document status moves through `PROCESSING` to `COMPLETED` or `FAILED`.
-- **Production setup.** Async SQLAlchemy and asyncpg, Docker, docker-compose, GitHub Actions CI (Ruff, Black, pipeline tests) and a one-click Render blueprint.
+- **Structure.** Gemini extracts a title, summary, key points, entities, relationships and every data table into a strict JSON schema.
+- **Ask.** Questions are answered by retrieval-augmented generation (RAG) over the document's own text. Every claim carries a citation like `[2]`, and clicking it jumps to the highlighted passage on its page.
+- **Private by default.** Each browser gets its own library. A sample inverter manual is shared, so visitors can try it in one click.
 
-## Architecture
+## How it works
 
 ```
-          ┌─────────────┐   upload PDF    ┌──────────────────────────────┐
- Client ─▶│  FastAPI    │ ──────────────▶ │ Background task              │
-          │  /api/v1    │                 │  1. Parse (PyMuPDF)          │
-          └─────┬───────┘                 │  2. Extract (Gemini → JSON)  │
-                │                         │  3. Embed + index (Qdrant)   │
-                │ status / metadata       └──────────┬───────────────────┘
-                ▼                                    │
-          ┌─────────────┐                    ┌───────▼──────┐
-          │ PostgreSQL  │◀── extracted data ─│   Qdrant     │◀── /query (RAG)
-          └─────────────┘                    └──────────────┘
+ PDF ──▶ PyMuPDF ──────────────▶ chunks (page, section, text)
+          · headings by font size        │
+          · running headers removed      ├──▶ Gemini structured output ──▶ entities · relations · tables
+          · tables rebuilt row by row    │                                       │
+                                         └──▶ gemini-embedding-001 (768-d) ──▶ Postgres + pgvector (HNSW)
+                                                                                 │
+ question ──▶ embed ──▶ cosine top-5 (match_docustruct_chunks) ──▶ Gemini answers only from sources, cites [n]
 ```
+
+1. **Parse.** PyMuPDF reads each page with font sizes and positions. Section headings are found by font size, running headers and page numbers are dropped, and lines on the same baseline are joined so table rows stay intact (`Max. PV input voltage | 500 V DC`). Long pages are split into overlapping ~1,400-character chunks.
+2. **Structure and embed, in parallel.** One Gemini call returns schema-validated JSON (`responseSchema`), while all chunks are embedded in batched calls.
+3. **Store.** Documents and extraction go in Postgres (`jsonb`). Chunks and their 768-dimension vectors go in a pgvector table with an HNSW cosine index.
+4. **Answer.** The question is embedded, the five closest chunks are retrieved with a SQL function, and Gemini answers using only those numbered sources. The API reports which sources the answer actually cited.
 
 ## API
 
+All document endpoints take an `X-Client-Id` header (a UUID the frontend stores in `localStorage`), which scopes the library to one browser.
+
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/v1/documents/upload` | Upload a PDF and start background processing |
-| `GET` | `/api/v1/documents` | List documents and their processing status |
-| `GET` | `/api/v1/documents/{id}` | Get one document with its extracted structured data |
-| `POST` | `/api/v1/query` | Ask a question and get an answer with page citations |
-
-Interactive docs are available at `/docs` (Swagger UI) once the server is running.
-
-**Example query**
+| `POST` | `/api/documents` | Upload a PDF (multipart, ≤ 4 MB, ≤ 40 pages). Returns the processed document |
+| `GET` | `/api/documents` | Your documents plus the public sample |
+| `GET` | `/api/documents/{id}` | One document with its full extraction |
+| `GET` | `/api/documents/{id}/chunks` | Indexed text chunks in reading order |
+| `POST` | `/api/documents/{id}/ask` | `{"question": "..."}` → answer with citations |
+| `DELETE` | `/api/documents/{id}` | Delete one of your documents |
+| `GET` | `/health` | Storage backend and whether the model is configured |
 
 ```bash
-curl -X POST http://localhost:8000/api/v1/query \
-  -H "Content-Type: application/json" \
-  -d '{"query": "What are the electrical limits of the CoreProcessor?"}'
+curl -X POST https://docustruct.vercel.app/api/documents/<id>/ask \
+  -H "X-Client-Id: 3f0c8f9e-5b1a-4c55-9f2e-0d8f6b2a1c77" -H "Content-Type: application/json" \
+  -d '{"question": "What is the maximum PV input voltage?"}'
 ```
 
 ```json
 {
-  "query": "What are the electrical limits of the CoreProcessor?",
-  "answer": "The CoreProcessor operates within ...",
-  "citations": [{ "source_chunk_id": "…", "page_number": 2, "text_segment": "…" }]
+  "answer": "The maximum PV input voltage is 500 V DC open-circuit, measured on the coldest day [1].",
+  "citations": [{ "n": 1, "page_number": 2, "section": "2. TECHNICAL SPECIFICATIONS", "similarity": 0.81, "cited": true, "...": "..." }]
 }
 ```
 
-## Getting started
-
-**Prerequisites:** Python 3.11+, Poetry, Docker and a [Google Gemini API key](https://aistudio.google.com/app/apikey).
+## Run it locally
 
 ```bash
-git clone https://github.com/emmy1472/DocuStruct.git
-cd DocuStruct
-
-# 1. Start PostgreSQL, Qdrant and Redis
-docker compose up -d
-
-# 2. Configure the environment
-cp .env.example .env        # then add your GEMINI_API_KEY
-
-# 3. Install and run
-poetry install
-poetry run uvicorn src.api.main:app --reload
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+cp .env.example .env    # add GEMINI_API_KEY (free at aistudio.google.com/apikey)
+uvicorn app:app --reload
 ```
 
-Then open http://localhost:8000/docs.
-
-**Run the pipeline test** (it generates a sample PDF and runs it through parsing and extraction):
+Without Supabase settings it stores everything in memory. To use Postgres, run [`supabase/schema.sql`](supabase/schema.sql) in your Supabase project and set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
 
 ```bash
-poetry run python test_pipeline.py
+pytest -q          # 9 tests; Gemini is replaced by a deterministic fake
+```
+
+## Project layout
+
+```
+app.py              FastAPI routes, upload/ask flow, per-browser access control
+pipeline.py         PDF parsing: headings, running-header removal, table rows, chunking
+llm.py              Gemini REST client: structured extraction, batch embeddings, grounded answers
+store.py            Supabase (PostgREST + pgvector RPC) and in-memory stores
+static/index.html   The web app (vanilla JS, no build step)
+static/sample.pdf   Demo document, generated by scripts/make_sample.py
+supabase/schema.sql Tables, HNSW index, match function, RLS
+tests/              API and parser tests
 ```
 
 ## Deployment
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for a free hosted setup on Render, with Qdrant Cloud and Upstash Redis.
+Hosted on Vercel as a Python function (`vercel.json` raises the time limit for long PDFs), with Supabase Postgres + pgvector. Environment variables: `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
 
-## Project structure
+## License
 
-```
-src/
-├── api/            # FastAPI app and routers
-├── core/           # Settings, database and Qdrant clients
-└── pipeline/       # PDF parser, Gemini extractor, Pydantic schemas
-```
-
-## Roadmap
-
-- [ ] Move background processing to Celery workers (Redis is already provisioned)
-- [ ] Knowledge-graph view of extracted entities and relationships
-- [ ] Support for DOCX and scanned PDFs (OCR)
-- [ ] Web UI for uploads and chat
+MIT

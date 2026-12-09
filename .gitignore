@@ -66,4 +66,6 @@ uploads/
 *.ntvs*
 *.njsproj
 *.sln
-*.swp
+*.swp.claude/
+.vercel/
+.env

@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="description" content="Upload a PDF, get its structure (entities, relationships, tables) and ask questions answered only from the document, with page citations." />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="DocuStruct · Ask your PDFs, get cited answers" />
+<meta property="og:description" content="Structured extraction and retrieval-augmented Q&amp;A with page citations. FastAPI, Gemini, Postgres + pgvector." />
+<meta property="og:url" content="https://docustruct.vercel.app" />
+<meta property="og:image" content="https://raw.githubusercontent.com/emmy1472/DocuStruct/main/docs/screenshot.jpg" />
+<meta name="twitter:card" content="summary_large_image" />
+<title>DocuStruct · Ask your PDFs, get cited answers</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%2318202e'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='%23e0563b' font-family='Georgia,serif'>¶</text></svg>" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/newsreader@5/index.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/newsreader@5/wght-italic.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5/400.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5/500.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5/600.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5/400.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5/500.css" />
+<style>
+:root{
+  --paper:#f3efe6; --sheet:#fbf9f4; --ink:#18202e; --ink-2:#3c4352; --muted:#727684; --rule:#ddd5c6; --rule-2:#e9e3d7;
+  --red:#cf4327; --red-soft:#f6ddd4; --mark:#f8e58c; --green:#3f7a52;
+  --serif:"Newsreader Variable",Georgia,serif; --sans:"IBM Plex Sans",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+body{background-image:radial-gradient(rgba(24,32,46,.035) 1px,transparent 1px);background-size:4px 4px}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.mono{font-family:var(--mono)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* ── top bar ── */
+header.top{display:flex;align-items:center;gap:18px;padding:14px 28px;border-bottom:1px solid var(--rule);background:rgba(251,249,244,.7);backdrop-filter:blur(6px);position:sticky;top:0;z-index:20}
+.brand{display:flex;align-items:baseline;gap:8px;text-decoration:none}
+.brand .pil{font:600 26px/1 var(--serif);color:var(--red)}
+.brand b{font:600 22px/1 var(--serif);letter-spacing:-.01em}
+.brand span{font:11px var(--mono);color:var(--muted);letter-spacing:.06em;text-transform:uppercase;margin-left:6px}
+.top nav{margin-left:auto;display:flex;align-items:center;gap:18px;font-size:13px}
+.top nav a{text-decoration:none;color:var(--ink-2)}
+.top nav a:hover{color:var(--red)}
+.status{display:flex;align-items:center;gap:7px;font:12px var(--mono);color:var(--muted)}
+.status i{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.status.ok i{background:var(--green);box-shadow:0 0 0 3px rgba(63,122,82,.15)}
+.status.bad i{background:var(--red)}
+
+/* ── layout ── */
+.shell{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:calc(100vh - 57px)}
+aside.lib{border-right:1px solid var(--rule);padding:22px 18px 40px;display:flex;flex-direction:column;gap:18px}
+.eyebrow{font:500 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.drop{border:1.5px dashed #c6bca9;border-radius:10px;padding:18px 16px;text-align:center;background:var(--sheet);transition:.15s}
+.drop:hover,.drop.over{border-color:var(--red);background:#fff}
+.drop strong{display:block;font:600 17px var(--serif)}
+.drop p{margin:4px 0 12px;font-size:12.5px;color:var(--muted)}
+.btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--ink);background:var(--ink);color:var(--sheet);border-radius:7px;padding:8px 14px;font-weight:500;font-size:13.5px}
+.btn:hover{background:#000}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--rule)}
+.btn.ghost:hover{border-color:var(--ink)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.docs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.doc{width:100%;text-align:left;border:1px solid var(--rule-2);background:var(--sheet);border-radius:9px;padding:11px 13px 11px 15px;position:relative;transition:.12s}
+.doc:hover{border-color:var(--rule)}
+.doc.on{border-color:var(--ink);box-shadow:3px 3px 0 var(--ink)}
+.doc .t{font:600 15px/1.25 var(--serif);display:block;padding-right:18px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.doc .m{font:11px var(--mono);color:var(--muted);margin-top:5px;display:flex;gap:8px;flex-wrap:wrap}
+.tag{font:500 10px var(--mono);letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:4px;padding:0 5px;line-height:16px}
+.tag.red{color:var(--red)}
+.tag.grey{color:var(--muted)}
+.lib .note{font-size:12px;color:var(--muted);line-height:1.5;margin-top:auto;border-top:1px solid var(--rule);padding-top:14px}
+
+/* ── main column ── */
+main{padding:34px clamp(20px,4vw,56px) 80px;min-width:0}
+.sheet{max-width:860px;margin:0 auto}
+.dochead .meta{font:12px var(--mono);color:var(--muted);display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.dochead h1{font:500 clamp(30px,4vw,44px)/1.08 var(--serif);letter-spacing:-.02em;margin:10px 0 14px}
+.dochead .lede{font:400 19px/1.55 var(--serif);color:var(--ink-2);margin:0;max-width:62ch}
+.dochead .lede::first-letter{font-weight:600}
+.del{margin-left:auto;background:none;border:0;color:var(--muted);font:12px var(--mono);text-decoration:underline;text-underline-offset:3px}
+.del:hover{color:var(--red)}
+
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--rule);margin:30px 0 26px}
+.tabs button{background:none;border:0;padding:10px 14px;font-weight:500;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--red)}
+.tabs button span{font:11px var(--mono);color:var(--muted);margin-left:4px}
+
+/* ask */
+form.ask{display:flex;gap:10px;background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:8px 8px 8px 16px;box-shadow:0 1px 0 rgba(0,0,0,.03)}
+form.ask:focus-within{border-color:var(--ink)}
+form.ask input{flex:1;border:0;background:none;outline:none;font:400 18px var(--serif);min-width:0}
+form.ask input::placeholder{color:#a19a8c;font-style:italic}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 6px}
+.chip{border:1px solid var(--rule);background:transparent;border-radius:999px;padding:5px 12px;font-size:13px;color:var(--ink-2)}
+.chip:hover{border-color:var(--red);color:var(--red)}
+.thread{display:flex;flex-direction:column;gap:30px;margin-top:28px}
+.qa{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:28px;padding-top:24px;border-top:1px solid var(--rule)}
+.qa .q{grid-column:1/-1;font:500 12px var(--mono);letter-spacing:.04em;color:var(--muted);text-transform:uppercase}
+.qa .q b{color:var(--ink);text-transform:none;font:500 15px var(--sans);letter-spacing:0;display:block;margin-top:4px}
+.answer{font:400 18.5px/1.65 var(--serif)}
+.answer p{margin:0 0 12px}
+.answer ul,.answer ol{margin:0 0 12px;padding-left:22px}
+.answer li{margin-bottom:4px}
+.cite{display:inline-grid;place-items:center;min-width:19px;height:19px;padding:0 4px;margin:0 1px;border-radius:4px;background:var(--red-soft);color:var(--red);font:600 11px/1 var(--mono);vertical-align:3px;border:0}
+.cite:hover{background:var(--red);color:#fff}
+.sources{font-size:12.5px;display:flex;flex-direction:column;gap:12px;border-left:1px solid var(--rule);padding-left:18px}
+.src{background:none;border:0;padding:0;text-align:left;display:block;width:100%;opacity:.55}
+.src.cited{opacity:1}
+.src:hover .snip{color:var(--ink)}
+.src .h{display:flex;gap:6px;align-items:center;font:11px var(--mono);color:var(--muted)}
+.src .h .n{color:var(--red);font-weight:600}
+.src .snip{color:var(--ink-2);margin-top:3px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.src .bar{display:block;height:2px;background:var(--rule-2);margin-top:6px;border-radius:2px;overflow:hidden}
+.src .bar i{display:block;height:100%;background:var(--red)}
+.thinking{display:flex;gap:6px;align-items:center;color:var(--muted);font:italic 17px var(--serif)}
+.thinking i{width:6px;height:6px;border-radius:50%;background:var(--red);animation:blink 1s infinite}
+.thinking i:nth-child(2){animation-delay:.15s}.thinking i:nth-child(3){animation-delay:.3s}
+@keyframes blink{0%,100%{opacity:.2}50%{opacity:1}}
+.err{color:var(--red);font-size:14px}
+
+/* structure */
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:34px}
+section.block{margin-bottom:38px}
+section.block h2{font:600 22px var(--serif);margin:0 0 4px;display:flex;align-items:baseline;gap:10px}
+section.block h2 small{font:11px var(--mono);color:var(--muted);font-weight:400}
+section.block .sub{font-size:13px;color:var(--muted);margin:0 0 14px}
+ol.points{margin:0;padding:0;list-style:none;counter-reset:p}
+ol.points li{counter-increment:p;display:grid;grid-template-columns:32px 1fr;padding:9px 0;border-bottom:1px solid var(--rule-2);font:400 17px/1.5 var(--serif)}
+ol.points li::before{content:counter(p,decimal-leading-zero);font:500 12px/2.1 var(--mono);color:var(--red)}
+.ents{display:flex;flex-direction:column;gap:16px}
+.etype .eyebrow{margin-bottom:6px}
+.etype .list{display:flex;flex-wrap:wrap;gap:6px}
+.ent{border:1px solid var(--rule);background:var(--sheet);border-radius:6px;padding:4px 9px;font-size:13.5px;text-align:left}
+.ent:hover,.ent[aria-expanded=true]{border-color:var(--ink)}
+.ent small{font:10.5px var(--mono);color:var(--muted);margin-left:5px}
+.entdesc{margin-top:8px;font:15px/1.5 var(--serif);background:var(--sheet);border-left:2px solid var(--red);padding:8px 12px;color:var(--ink-2)}
+.rels{list-style:none;margin:0;padding:0}
+.rels li{padding:8px 0;border-bottom:1px solid var(--rule-2);font-size:14px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.rels .rel{font:12px var(--mono);color:var(--red);display:inline-flex;align-items:center;gap:4px}
+.rels .rel::before{content:"";width:14px;height:1px;background:currentColor}
+.rels .rel::after{content:"→"}
+.tablewrap{overflow-x:auto;border:1px solid var(--rule);border-radius:10px;background:var(--sheet);margin-bottom:18px}
+.tablewrap .cap{display:flex;justify-content:space-between;gap:10px;padding:11px 14px;border-bottom:1px solid var(--rule);font:600 15px var(--serif)}
+.tablewrap .cap span{font:11px var(--mono);color:var(--muted);font-weight:400}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{text-align:left;font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:9px 14px;border-bottom:1px solid var(--rule);background:#f7f4ec}
+td{padding:8px 14px;border-bottom:1px solid var(--rule-2);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:500}
+.outline{list-style:none;padding:0;margin:0;font-size:14px}
+.outline li{display:flex;gap:10px;padding:6px 0;border-bottom:1px dotted var(--rule)}
+.outline li span{font:11px var(--mono);color:var(--muted);min-width:44px}
+
+/* text */
+.pages{display:flex;flex-direction:column;gap:2px}
+.chunk{display:grid;grid-template-columns:70px 1fr;gap:18px;padding:18px 0;border-bottom:1px solid var(--rule-2);scroll-margin-top:90px;transition:background .4s}
+.chunk .pg{font:11px var(--mono);color:var(--muted);text-align:right;padding-top:3px}
+.chunk .pg b{display:block;font:600 22px var(--serif);color:var(--ink)}
+.chunk .sec{font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--red);margin-bottom:6px}
+.chunk pre{white-space:pre-wrap;margin:0;font:14px/1.6 var(--sans);color:var(--ink-2)}
+.chunk.hl{background:linear-gradient(90deg,transparent 0,rgba(248,229,140,.55) 0)}
+.chunk.hl pre{color:var(--ink)}
+
+/* processing + empty */
+.card{background:var(--sheet);border:1px solid var(--rule);border-radius:14px;padding:30px 32px}
+.steps{list-style:none;margin:20px 0 0;padding:0;display:flex;flex-direction:column;gap:12px}
+.steps li{display:flex;align-items:center;gap:12px;color:var(--muted)}
+.steps li i{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--rule);display:grid;place-items:center;font:600 11px var(--mono);font-style:normal;flex:none}
+.steps li.on{color:var(--ink)}
+.steps li.on i{border-color:var(--red);border-top-color:transparent;animation:spin .8s linear infinite}
+.steps li.done{color:var(--ink)}
+.steps li.done i{background:var(--ink);border-color:var(--ink);color:#fff}
+@keyframes spin{to{transform:rotate(360deg)}}
+.empty h1{font:500 40px/1.1 var(--serif);letter-spacing:-.02em;margin:0 0 12px}
+.empty p{font:18px/1.6 var(--serif);color:var(--ink-2);max-width:56ch}
+.how{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:30px}
+.how div{border-top:2px solid var(--ink);padding-top:10px;font-size:13.5px;color:var(--ink-2)}
+.how b{display:block;font:600 16px var(--serif);color:var(--ink);margin-bottom:4px}
+.skel{height:14px;border-radius:4px;background:linear-gradient(90deg,var(--rule-2),#f6f2ea,var(--rule-2));background-size:200% 100%;animation:sk 1.2s infinite;margin-bottom:10px}
+@keyframes sk{to{background-position:-200% 0}}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--sheet);padding:10px 16px;border-radius:8px;font-size:13.5px;z-index:50;max-width:90vw;box-shadow:0 8px 30px rgba(0,0,0,.2)}
+footer.foot{font:11.5px var(--mono);color:var(--muted);text-align:center;padding:26px 0 0;margin-top:60px;border-top:1px solid var(--rule)}
+
+@media (max-width:900px){
+  .shell{grid-template-columns:1fr}
+  aside.lib{border-right:0;border-bottom:1px solid var(--rule);padding:16px}
+  .docs{flex-direction:row;overflow-x:auto;padding-bottom:6px}
+  .docs li{flex:0 0 220px}
+  .lib .note{display:none}
+  .qa{grid-template-columns:1fr}
+  .sources{border-left:0;padding-left:0;border-top:1px dashed var(--rule);padding-top:14px}
+  .grid2,.how{grid-template-columns:1fr}
+  header.top{padding:12px 16px}
+  .brand span:not(.pil),.top nav .hide-sm{display:none}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><span class="pil" aria-hidden="true">¶</span><b>DocuStruct</b><span>PDF → knowledge</span></a>
+  <nav>
+    <div class="status" id="status"><i></i><span>connecting…</span></div>
+    <a class="hide-sm" href="/docs">API</a>
+    <a href="https://github.com/emmy1472/DocuStruct">GitHub</a>
+  </nav>
+</header>
+
+<div class="shell">
+  <aside class="lib" aria-label="Library">
+    <label class="drop" id="drop">
+      <strong>Drop a PDF here</strong>
+      <p>Text-based PDFs up to 4 MB and 40 pages</p>
+      <span class="btn" role="button">Choose file</span>
+      <input class="sr" type="file" id="file" accept="application/pdf,.pdf" />
+    </label>
+    <div>
+      <div class="eyebrow" style="margin-bottom:10px">Library</div>
+      <ul class="docs" id="docs"><li><div class="skel"></div><div class="skel" style="width:70%"></div></li></ul>
+    </div>
+    <p class="note">Your uploads are private to this browser. Each PDF is parsed, structured by Gemini and indexed in Postgres with pgvector. Answers come only from the document, with page citations.</p>
+  </aside>
+
+  <main><div class="sheet" id="view"></div>
+    <footer class="foot">Built by <a href="https://github.com/emmy1472">Emmanuel Akinmolayan</a> · FastAPI · Gemini · Supabase pgvector · <a href="/sample.pdf">sample PDF</a></footer>
+  </main>
+</div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const CID_KEY = "docustruct:client";
+const cid = localStorage.getItem(CID_KEY) || (() => { const id = crypto.randomUUID(); localStorage.setItem(CID_KEY, id); return id; })();
+
+const state = { docs: [], current: null, chunks: null, tab: "ask", threads: {}, health: null, busy: false };
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { "X-Client-Id": cid, ...(opts.body && !(opts.body instanceof FormData) ? {"Content-Type": "application/json"} : {}), ...(opts.headers || {}) } });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : (data.detail?.[0]?.msg || `Request failed (${res.status})`));
+  return data;
+}
+
+function toast(msg) {
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.append(t);
+  setTimeout(() => t.remove(), 4200);
+}
+
+const fmtDate = s => new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const title = d => d.title || d.extracted?.title || d.filename.replace(/\.pdf$/i, "");
+
+/* ── library ── */
+function renderDocs() {
+  const ul = $("#docs");
+  if (!state.docs.length) { ul.innerHTML = `<li class="eyebrow" style="text-transform:none;letter-spacing:0">No documents yet.</li>`; return; }
+  ul.innerHTML = state.docs.map(d => `
+    <li><button class="doc ${state.current?.id === d.id ? "on" : ""}" data-id="${d.id}">
+      <span class="t">${esc(title(d))}</span>
+      <span class="m">${d.public ? `<span class="tag red">Sample</span>` : ""}
+        ${d.status === "ready" ? `<span>${d.page_count} pp</span>${d.document_type ? `<span>${esc(d.document_type)}</span>` : ""}`
+          : d.status === "failed" ? `<span class="tag red">Failed</span>` : `<span class="tag grey">Processing</span>`}
+      </span>
+    </button></li>`).join("");
+}
+$("#docs").addEventListener("click", e => { const b = e.target.closest(".doc"); if (b) openDoc(b.dataset.id); });
+
+async function loadDocs() {
+  state.docs = await api("/api/documents");
+  renderDocs();
+}
+
+async function openDoc(id, tab) {
+  if (state.busy) return;
+  state.tab = tab || "ask"; state.chunks = null;
+  $("#view").innerHTML = `<div class="skel" style="width:30%"></div><div class="skel" style="height:40px;width:80%;margin:16px 0"></div><div class="skel"></div><div class="skel" style="width:90%"></div>`;
+  try {
+    state.current = await api(`/api/documents/${id}`);
+  } catch (e) { $("#view").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  history.replaceState(null, "", `#${id}`);
+  renderDocs(); renderDoc();
+}
+
+/* ── document view ── */
+function renderDoc() {
+  const d = state.current, x = d.extracted || {};
+  if (d.status === "failed") {
+    $("#view").innerHTML = `<div class="card"><div class="eyebrow">${esc(d.filename)}</div><h1 style="font:500 30px var(--serif);margin:8px 0">This document couldn't be processed</h1><p class="err">${esc(d.error || "Unknown error")}</p>
+      ${d.public ? "" : `<button class="btn ghost" id="del">Remove it</button>`}</div>`;
+    $("#del")?.addEventListener("click", deleteDoc); return;
+  }
+  if (d.status !== "ready") { $("#view").innerHTML = `<div class="card"><p>This document is still being processed. Refresh in a moment.</p></div>`; return; }
+  const counts = { structure: (x.entities?.length || 0) + (x.tables?.length || 0), text: d.page_count };
+  $("#view").innerHTML = `
+    <div class="dochead">
+      <div class="meta"><span>${esc(d.filename)}</span><span>${d.page_count} pages</span>${x.document_type ? `<span>${esc(x.document_type)}</span>` : ""}<span>indexed ${fmtDate(d.created_at)}</span>
+        ${d.public ? `<a href="/sample.pdf" style="margin-left:auto">open PDF ↗</a>` : `<button class="del" id="del">delete</button>`}</div>
+      <h1>${esc(x.title || title(d))}</h1>
+      <p class="lede">${esc(x.summary || "")}</p>
+    </div>
+    <div class="tabs" role="tablist">
+      ${[["ask","Ask"],["structure","Structure"],["text","Source text"]].map(([k,l]) => `<button role="tab" data-tab="${k}" aria-selected="${state.tab===k}">${l}${counts[k] ? `<span>${counts[k]}</span>` : ""}</button>`).join("")}
+    </div>
+    <div id="pane"></div>`;
+  $("#del")?.addEventListener("click", deleteDoc);
+  $(".tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) setTab(b.dataset.tab); });
+  renderPane();
+}
+
+function setTab(tab, focusChunk) {
+  state.tab = tab;
+  document.querySelectorAll(".tabs [data-tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === tab));
+  renderPane(focusChunk);
+}
+
+function renderPane(focusChunk) {
+  const pane = $("#pane");
+  if (state.tab === "ask") return renderAsk(pane);
+  if (state.tab === "structure") return renderStructure(pane);
+  return renderText(pane, focusChunk);
+}
+
+/* ask */
+function suggestions(d) {
+  if (d.public) return ["What is the maximum PV input voltage?", "What does fault code 02 mean and how is it fixed?", "How long will a 200 Ah battery last?", "What cable size do I need for the battery?"];
+  const x = d.extracted || {};
+  const s = ["Summarise this document in five bullet points"];
+  const ent = (x.entities || [])[0]; if (ent) s.push(`What is ${ent.name}?`);
+  const tbl = (x.tables || [])[0]; if (tbl) s.push(`What does the "${tbl.title}" table show?`);
+  s.push("What are the most important numbers in this document?");
+  return s;
+}
+
+function formatAnswer(text, cites) {
+  const cited = new Set(cites.map(c => c.n));
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[(\d+)\]/g, (m, n) => cited.has(+n) ? `<button class="cite" data-n="${n}" title="Jump to source ${n}">${n}</button>` : m);
+  const out = []; let list = null;
+  for (const raw of text.split(/\n/)) {
+    const line = raw.trim();
+    const li = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)/);
+    if (li) { if (!list) { list = []; out.push(list); } list.push(inline(li[1])); continue; }
+    list = null;
+    if (line) out.push(`<p>${inline(line)}</p>`);
+  }
+  return out.map(x => Array.isArray(x) ? `<ul>${x.map(i => `<li>${i}</li>`).join("")}</ul>` : x).join("");
+}
+
+function qaHTML(item) {
+  if (item.pending) return `<div class="qa"><div class="q">Question<b>${esc(item.question)}</b></div><div class="thinking">Searching the document <i></i><i></i><i></i></div></div>`;
+  if (item.error) return `<div class="qa"><div class="q">Question<b>${esc(item.question)}</b></div><p class="err">${esc(item.error)}</p></div>`;
+  return `<div class="qa">
+    <div class="q">Question<b>${esc(item.question)}</b></div>
+    <div class="answer">${formatAnswer(item.answer, item.citations)}</div>
+    <div class="sources"><div class="eyebrow">Sources</div>
+      ${item.citations.map(c => `<button class="src ${c.cited ? "cited" : ""}" data-chunk="${c.chunk_index}">
+        <span class="h"><span class="n">[${c.n}]</span> p. ${c.page_number} · ${esc(c.section)}</span>
+        <span class="snip">${esc(c.snippet)}</span>
+        <span class="bar"><i style="width:${Math.max(4, Math.round(c.similarity * 100))}%"></i></span></button>`).join("")}
+    </div></div>`;
+}
+
+function renderAsk(pane) {
+  const d = state.current, thread = state.threads[d.id] || [];
+  pane.innerHTML = `
+    <form class="ask" id="askform"><label class="sr" for="q">Ask a question</label>
+      <input id="q" autocomplete="off" maxlength="500" placeholder="Ask anything about this document…" />
+      <button class="btn" id="askbtn">Ask</button></form>
+    <div class="chips">${suggestions(d).map(s => `<button class="chip">${esc(s)}</button>`).join("")}</div>
+    <div class="thread" id="thread">${thread.slice().reverse().map(qaHTML).join("")}</div>`;
+  $("#askform").addEventListener("submit", e => { e.preventDefault(); ask($("#q").value); });
+  pane.querySelector(".chips").addEventListener("click", e => { const c = e.target.closest(".chip"); if (c) ask(c.textContent); });
+  $("#thread").addEventListener("click", e => {
+    const cite = e.target.closest(".cite");
+    if (cite) { const item = state.threads[d.id][state.threads[d.id].length - 1 - [...$("#thread").children].indexOf(cite.closest(".qa"))];
+      const c = item.citations.find(c => c.n === +cite.dataset.n); if (c) setTab("text", c.chunk_index); return; }
+    const src = e.target.closest(".src"); if (src) setTab("text", +src.dataset.chunk);
+  });
+}
+
+async function ask(question) {
+  question = question.trim(); if (question.length < 3) return;
+  const d = state.current, thread = (state.threads[d.id] ||= []);
+  const item = { question, pending: true }; thread.push(item);
+  if (state.tab === "ask") renderAsk($("#pane"));
+  $("#q").value = ""; $("#askbtn").disabled = true;
+  try { Object.assign(item, await api(`/api/documents/${d.id}/ask`, { method: "POST", body: JSON.stringify({ question }) })); }
+  catch (e) { item.error = e.message; }
+  item.pending = false;
+  if (state.current?.id === d.id && state.tab === "ask") { renderAsk($("#pane")); }
+}
+
+/* structure */
+function renderStructure(pane) {
+  const x = state.current.extracted || {};
+  const byType = {};
+  (x.entities || []).forEach((e, i) => (byType[e.type || "Other"] ||= []).push({ ...e, i }));
+  pane.innerHTML = `
+    ${x.key_points?.length ? `<section class="block"><h2>Key points</h2><p class="sub">What a reader should take away.</p>
+      <ol class="points">${x.key_points.map(p => `<li>${esc(p)}</li>`).join("")}</ol></section>` : ""}
+    <div class="grid2">
+      <section class="block"><h2>Entities <small>${(x.entities || []).length}</small></h2><p class="sub">Click one for its description.</p>
+        <div class="ents" id="ents">${Object.entries(byType).map(([t, list]) => `<div class="etype"><div class="eyebrow">${esc(t)}</div>
+          <div class="list">${list.map(e => `<button class="ent" data-i="${e.i}" aria-expanded="false">${esc(e.name)}${e.page ? `<small>p.${e.page}</small>` : ""}</button>`).join("")}</div>
+          <div class="entdesc" hidden></div></div>`).join("") || `<p class="sub">None found.</p>`}</div></section>
+      <section class="block"><h2>Relationships <small>${(x.relationships || []).length}</small></h2><p class="sub">How the entities connect.</p>
+        <ul class="rels">${(x.relationships || []).map(r => `<li><b>${esc(r.source)}</b><span class="rel">${esc(r.relation)}</span><b>${esc(r.target)}</b></li>`).join("") || `<li class="sub">None found.</li>`}</ul></section>
+    </div>
+    <section class="block"><h2>Tables <small>${(x.tables || []).length}</small></h2><p class="sub">Rebuilt from the PDF as structured data.</p>
+      ${(x.tables || []).map(t => `<div class="tablewrap"><div class="cap">${esc(t.title)}${t.page ? `<span>p. ${t.page}</span>` : ""}</div>
+        <table><thead><tr>${t.headers.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+        <tbody>${t.rows.map(r => `<tr>${t.headers.map((_, i) => `<td>${esc(r[i] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`).join("") || `<p class="sub">No tables found.</p>`}
+    </section>
+    ${x.sections?.length ? `<section class="block"><h2>Outline</h2><ul class="outline">${x.sections.map((s, i) => `<li><span>§${i + 1}</span>${esc(s)}</li>`).join("")}</ul></section>` : ""}`;
+  $("#ents").addEventListener("click", e => {
+    const b = e.target.closest(".ent"); if (!b) return;
+    const ent = x.entities[+b.dataset.i], box = b.closest(".etype").querySelector(".entdesc");
+    const open = b.getAttribute("aria-expanded") === "true";
+    b.closest(".etype").querySelectorAll(".ent").forEach(o => o.setAttribute("aria-expanded", "false"));
+    if (open) { box.hidden = true; return; }
+    b.setAttribute("aria-expanded", "true"); box.hidden = false; box.textContent = ent.description;
+  });
+}
+
+/* source text */
+async function renderText(pane, focusChunk) {
+  if (!state.chunks) {
+    pane.innerHTML = `<div class="skel"></div><div class="skel"></div><div class="skel" style="width:60%"></div>`;
+    const id = state.current.id;
+    try { const chunks = await api(`/api/documents/${id}/chunks`); if (state.current.id !== id) return; state.chunks = chunks; }
+    catch (e) { pane.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+    if (state.tab !== "text") return;
+  }
+  pane.innerHTML = `<div class="pages">${state.chunks.map(c => `<div class="chunk ${c.chunk_index === focusChunk ? "hl" : ""}" id="chunk-${c.chunk_index}">
+    <div class="pg">page<b>${c.page_number}</b></div><div><div class="sec">${esc(c.section)}</div><pre>${esc(c.content)}</pre></div></div>`).join("")}</div>`;
+  if (focusChunk != null) $(`#chunk-${focusChunk}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/* ── upload ── */
+const STEPS = ["Reading pages and detecting sections", "Extracting entities, relationships and tables", "Embedding chunks for search", "Indexing in Postgres + pgvector"];
+async function upload(file) {
+  if (!file || state.busy) return;
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return toast("Only PDF files are supported.");
+  if (file.size > 4 * 1024 * 1024) return toast("That file is over 4 MB.");
+  state.busy = true; state.current = null; renderDocs();
+  $("#view").innerHTML = `<div class="card"><div class="eyebrow">Processing</div>
+    <h1 style="font:500 30px/1.15 var(--serif);margin:8px 0 0;word-break:break-word">${esc(file.name)}</h1>
+    <ol class="steps">${STEPS.map((s, i) => `<li data-i="${i}"><i>${i + 1}</i>${s}</li>`).join("")}</ol>
+    <p class="sub" style="margin-top:20px;font-size:13px;color:var(--muted)">Usually 10–40 seconds, depending on length.</p></div>`;
+  let step = 0;
+  const mark = () => document.querySelectorAll(".steps li").forEach((li, i) => { li.className = i < step ? "done" : i === step ? "on" : ""; li.querySelector("i").textContent = i < step ? "✓" : i === step ? "" : i + 1; });
+  mark();
+  const timer = setInterval(() => { if (step < STEPS.length - 1) { step++; mark(); } }, 5500);
+  const body = new FormData(); body.append("file", file);
+  try {
+    const doc = await api("/api/documents", { method: "POST", body });
+    clearInterval(timer); step = STEPS.length; mark();
+    await new Promise(r => setTimeout(r, 450));
+    state.busy = false; await loadDocs(); openDoc(doc.id, "structure");
+  } catch (e) {
+    clearInterval(timer); state.busy = false;
+    $("#view").innerHTML = `<div class="card"><div class="eyebrow">Upload failed</div><h1 style="font:500 28px var(--serif);margin:8px 0">${esc(file.name)}</h1><p class="err">${esc(e.message)}</p></div>`;
+    loadDocs();
+  }
+}
+$("#file").addEventListener("change", e => { upload(e.target.files[0]); e.target.value = ""; });
+const drop = $("#drop");
+["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => upload(e.dataTransfer.files[0]));
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", e => { e.preventDefault(); if (!drop.contains(e.target)) upload(e.dataTransfer.files[0]); });
+
+async function deleteDoc() {
+  const d = state.current;
+  if (!confirm(`Delete "${title(d)}"? This removes it and its index.`)) return;
+  try { await api(`/api/documents/${d.id}`, { method: "DELETE" }); } catch (e) { return toast(e.message); }
+  state.current = null; await loadDocs();
+  state.docs.length ? openDoc(state.docs[0].id) : renderEmpty();
+}
+
+function renderEmpty() {
+  $("#view").innerHTML = `<div class="empty"><div class="eyebrow">DocuStruct</div>
+    <h1>Turn a PDF into something you can question.</h1>
+    <p>Upload a manual, paper, contract or report. DocuStruct maps its structure (entities, relationships and tables) and answers your questions using only what the document says, citing the page every time.</p>
+    <div class="how"><div><b>1 · Parse</b>PyMuPDF reads each page, detects section headings and rebuilds tables row by row.</div>
+    <div><b>2 · Structure</b>Gemini extracts entities, relationships and tables into a strict JSON schema.</div>
+    <div><b>3 · Retrieve</b>Chunks are embedded into pgvector; answers cite the passages they came from.</div></div></div>`;
+}
+
+/* ── boot ── */
+(async function boot() {
+  const st = $("#status");
+  try {
+    state.health = await api("/health");
+    st.className = "status " + (state.health.ai ? "ok" : "bad");
+    st.querySelector("span").textContent = state.health.ai ? "model online" : "model offline";
+  } catch { st.className = "status bad"; st.querySelector("span").textContent = "offline"; }
+  try {
+    await loadDocs();
+    if (!state.docs.some(d => d.public) && state.health?.ai) {
+      $("#view").innerHTML = `<div class="card"><div class="thinking">Preparing the sample document <i></i><i></i><i></i></div></div>`;
+      try { await api("/api/sample", { method: "POST" }); await loadDocs(); } catch (e) { toast(e.message); }
+    }
+  } catch (e) { $("#docs").innerHTML = `<li class="err">${esc(e.message)}</li>`; }
+  const wanted = location.hash.slice(1);
+  const first = state.docs.find(d => d.id === wanted) || state.docs.find(d => d.status === "ready") || state.docs[0];
+  first ? openDoc(first.id) : renderEmpty();
+})();
+</script>
+</body>
+</html>
