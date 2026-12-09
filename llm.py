@@ -19,7 +19,7 @@ class LLMError(RuntimeError):
 
 
 class ModelBusy(LLMError):
-    """The model stayed overloaded (5xx) after retries."""
+    """The model stayed overloaded (5xx) after retries, or its quota is used up (429)."""
 
 
 class LLM(Protocol):
@@ -123,7 +123,7 @@ class Gemini:
         if res.status_code in (500, 502, 503, 504):
             raise ModelBusy("The AI model is busy right now. Please try again in a moment.")
         if res.status_code == 429:
-            raise LLMError("The AI quota is used up for the moment. Please try again in a minute.")
+            raise ModelBusy("The free AI quota is used up for the moment. Please try again in a minute.")
         if res.status_code >= 400:
             try:
                 message = res.json()["error"]["message"]

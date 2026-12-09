@@ -74,7 +74,7 @@ uvicorn app:app --reload
 Without Supabase settings it stores everything in memory. To use Postgres, run [`supabase/schema.sql`](supabase/schema.sql) in your Supabase project and set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
 
 ```bash
-pytest -q          # 12 tests; Gemini is replaced by a deterministic fake
+pytest -q          # 13 tests; Gemini is replaced by a deterministic fake
 ```
 
 ## Project layout
@@ -92,7 +92,7 @@ tests/              API and parser tests
 
 ## Deployment
 
-Hosted on Vercel as a Python function (`vercel.json` raises the time limit for long PDFs), with Supabase Postgres + pgvector. Environment variables: `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. When the main model is overloaded, requests retry with backoff and then fall back to `gemini-flash-lite-latest`.
+Hosted on Vercel as a Python function (`vercel.json` raises the time limit for long PDFs), with Supabase Postgres + pgvector. Environment variables: `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. When the main model is overloaded or out of free quota, requests retry and then fall back to `gemini-flash-lite-latest`.
 
 ## License
 

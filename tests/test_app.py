@@ -208,3 +208,18 @@ def test_duplicate_samples_are_collapsed(client):
 def asyncio_run(coro):
     import asyncio
     return asyncio.run(coro)
+
+
+def test_quota_error_also_falls_back(monkeypatch):
+    import asyncio
+    import httpx
+    import llm as llm_module
+
+    def handler(request):
+        if "primary" in request.url.path:
+            return httpx.Response(429, json={"error": {"message": "quota"}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "lite [1]"}]}}]})
+
+    g = llm_module.Gemini("k", "primary", "e", "backup")
+    g._client = httpx.AsyncClient(base_url="https://x", transport=httpx.MockTransport(handler))
+    assert asyncio.run(g.answer("q?", [{"page_number": 1, "section": "S", "content": "c"}])) == "lite [1]"
