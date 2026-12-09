@@ -74,7 +74,7 @@ uvicorn app:app --reload
 Without Supabase settings it stores everything in memory. To use Postgres, run [`supabase/schema.sql`](supabase/schema.sql) in your Supabase project and set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
 
 ```bash
-pytest -q          # 9 tests; Gemini is replaced by a deterministic fake
+pytest -q          # 10 tests; Gemini is replaced by a deterministic fake
 ```
 
 ## Project layout

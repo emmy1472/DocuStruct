@@ -146,3 +146,27 @@ def test_document_limit_per_browser(client, monkeypatch):
     h = headers()
     assert upload(client, h).status_code == 201
     assert upload(client, h).status_code == 429
+
+
+def test_gemini_retries_transient_overload(monkeypatch):
+    import asyncio
+    import httpx
+    import llm as llm_module
+
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) < 3:
+            return httpx.Response(503, json={"error": {"message": "high demand"}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "ok [1]"}]}}]})
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(llm_module.asyncio, "sleep", no_sleep)
+    g = llm_module.Gemini("k", "m", "e")
+    g._client = httpx.AsyncClient(base_url="https://x", transport=httpx.MockTransport(handler))
+    src = [{"page_number": 1, "section": "S", "content": "c"}]
+    assert asyncio.run(g.answer("q?", src)) == "ok [1]"
+    assert len(calls) == 3

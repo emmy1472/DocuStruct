@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from typing import Any, Protocol
@@ -103,10 +104,19 @@ class Gemini:
         self._client = httpx.AsyncClient(base_url=API, headers={"x-goog-api-key": api_key}, timeout=90)
 
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        try:
-            res = await self._client.post(path, json=body)
-        except httpx.HTTPError as exc:
-            raise LLMError(f"Couldn't reach Gemini: {exc}") from exc
+        for attempt in range(4):
+            try:
+                res = await self._client.post(path, json=body)
+            except httpx.HTTPError as exc:
+                if attempt == 3:
+                    raise LLMError(f"Couldn't reach Gemini: {exc}") from exc
+                await asyncio.sleep(1.5 * 2**attempt)
+                continue
+            if res.status_code not in (500, 502, 503, 504) or attempt == 3:
+                break
+            await asyncio.sleep(1.5 * 2**attempt)  # transient overload: back off 1.5s, 3s, 6s
+        if res.status_code in (500, 502, 503, 504):
+            raise LLMError("The AI model is busy right now. Please try again in a moment.")
         if res.status_code == 429:
             raise LLMError("The AI quota is used up for the moment. Please try again in a minute.")
         if res.status_code >= 400:
