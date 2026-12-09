@@ -1,5 +1,5 @@
 -- DocuStruct schema: documents, their text chunks and pgvector embeddings.
-create extension if not exists vector;
+create extension if not exists vector with schema extensions;
 
 create table if not exists public.docustruct_documents (
   id          uuid primary key default gen_random_uuid(),
