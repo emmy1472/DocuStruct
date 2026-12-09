@@ -170,3 +170,41 @@ def test_gemini_retries_transient_overload(monkeypatch):
     src = [{"page_number": 1, "section": "S", "content": "c"}]
     assert asyncio.run(g.answer("q?", src)) == "ok [1]"
     assert len(calls) == 3
+
+
+def test_falls_back_to_second_model_when_first_is_overloaded(monkeypatch):
+    import asyncio
+    import httpx
+    import llm as llm_module
+
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.path.split("/")[-1])
+        if "primary" in request.url.path:
+            return httpx.Response(503, json={"error": {"message": "high demand"}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "fallback [1]"}]}}]})
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(llm_module.asyncio, "sleep", no_sleep)
+    g = llm_module.Gemini("k", "primary", "e", "backup")
+    g._client = httpx.AsyncClient(base_url="https://x", transport=httpx.MockTransport(handler))
+    assert asyncio.run(g.answer("q?", [{"page_number": 1, "section": "S", "content": "c"}])) == "fallback [1]"
+    assert seen == ["primary:generateContent"] * 3 + ["backup:generateContent"]
+
+
+def test_duplicate_samples_are_collapsed(client):
+    store = client.app.state.store
+    first = client.post("/api/sample").json()
+    # simulate a racing second seed that also finished
+    dup = asyncio_run(store.create_document("public", "dup.pdf"))
+    asyncio_run(store.finish_document(dup["id"], 1, {}))
+    assert client.post("/api/sample").json()["id"] == first["id"]
+    assert [d["id"] for d in client.get("/api/documents", headers=headers()).json()] == [first["id"]]
+
+
+def asyncio_run(coro):
+    import asyncio
+    return asyncio.run(coro)

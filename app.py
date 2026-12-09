@@ -176,8 +176,10 @@ def create_app(store: Store | None = None, llm: LLM | None = None, *, use_env_ll
     async def ensure_sample() -> dict[str, Any]:
         """Index the bundled sample manual once, so every visitor has something to try."""
         existing = [d for d in await app.state.store.list_documents(PUBLIC) if d["owner"] == PUBLIC]
-        ready = [d for d in existing if d["status"] == "ready"]
+        ready = sorted((d for d in existing if d["status"] == "ready"), key=lambda d: d["created_at"])
         if ready:
+            for extra in ready[1:]:  # two first visitors can race; keep the oldest copy
+                await app.state.store.delete_document(extra["id"])
             return _summary(ready[0])
         busy = [d for d in existing if d["status"] == "processing"
                 and datetime.now(timezone.utc) - datetime.fromisoformat(d["created_at"]) < timedelta(minutes=3)]

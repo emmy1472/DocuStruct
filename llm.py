@@ -18,6 +18,10 @@ class LLMError(RuntimeError):
     """The model call failed or returned something unusable."""
 
 
+class ModelBusy(LLMError):
+    """The model stayed overloaded (5xx) after retries."""
+
+
 class LLM(Protocol):
     async def extract(self, filename: str, text: str) -> dict[str, Any]: ...
     async def embed(self, texts: list[str], *, query: bool = False) -> list[list[float]]: ...
@@ -98,25 +102,26 @@ Sources:
 
 
 class Gemini:
-    def __init__(self, api_key: str, model: str, embed_model: str) -> None:
+    def __init__(self, api_key: str, model: str, embed_model: str, fallback_model: str | None = None) -> None:
         self.model = model
+        self.fallback_model = fallback_model
         self.embed_model = embed_model
         self._client = httpx.AsyncClient(base_url=API, headers={"x-goog-api-key": api_key}, timeout=90)
 
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        for attempt in range(4):
+        for attempt in range(3):
             try:
                 res = await self._client.post(path, json=body)
             except httpx.HTTPError as exc:
-                if attempt == 3:
+                if attempt == 2:
                     raise LLMError(f"Couldn't reach Gemini: {exc}") from exc
                 await asyncio.sleep(1.5 * 2**attempt)
                 continue
-            if res.status_code not in (500, 502, 503, 504) or attempt == 3:
+            if res.status_code not in (500, 502, 503, 504) or attempt == 2:
                 break
-            await asyncio.sleep(1.5 * 2**attempt)  # transient overload: back off 1.5s, 3s, 6s
+            await asyncio.sleep(1.5 * 2**attempt)  # transient overload: back off 1.5s, then 3s
         if res.status_code in (500, 502, 503, 504):
-            raise LLMError("The AI model is busy right now. Please try again in a moment.")
+            raise ModelBusy("The AI model is busy right now. Please try again in a moment.")
         if res.status_code == 429:
             raise LLMError("The AI quota is used up for the moment. Please try again in a minute.")
         if res.status_code >= 400:
@@ -128,10 +133,15 @@ class Gemini:
         return res.json()
 
     async def _generate(self, prompt: str, config: dict[str, Any]) -> str:
-        data = await self._post(
-            f"/models/{self.model}:generateContent",
-            {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": config},
-        )
+        body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": config}
+        models = [self.model] + ([self.fallback_model] if self.fallback_model else [])
+        for i, model in enumerate(models):
+            try:
+                data = await self._post(f"/models/{model}:generateContent", body)
+                break
+            except ModelBusy:
+                if i == len(models) - 1:
+                    raise  # every model is overloaded
         try:
             parts = data["candidates"][0]["content"]["parts"]
         except (KeyError, IndexError) as exc:
@@ -185,4 +195,5 @@ def llm_from_env() -> LLM | None:
         key,
         os.environ.get("GEMINI_MODEL", "gemini-flash-latest"),
         os.environ.get("GEMINI_EMBED_MODEL", "gemini-embedding-001"),
+        os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-flash-lite-latest") or None,
     )

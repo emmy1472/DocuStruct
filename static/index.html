@@ -502,7 +502,10 @@ function renderEmpty() {
     await loadDocs();
     if (!state.docs.some(d => d.public) && state.health?.ai) {
       $("#view").innerHTML = `<div class="card"><div class="thinking">Preparing the sample document <i></i><i></i><i></i></div></div>`;
-      try { await api("/api/sample", { method: "POST" }); await loadDocs(); } catch (e) { toast(e.message); }
+      try { await api("/api/sample", { method: "POST" }); } catch { /* another visitor may be preparing it */ }
+      for (let i = 0; i < 30 && !state.docs.some(d => d.public && d.status === "ready"); i++) {
+        await loadDocs(); if (!state.docs.some(d => d.public && d.status === "ready")) await new Promise(r => setTimeout(r, 3000));
+      }
     }
   } catch (e) { $("#docs").innerHTML = `<li class="err">${esc(e.message)}</li>`; }
   const wanted = location.hash.slice(1);
