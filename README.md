@@ -2,7 +2,7 @@
 
 **Upload a PDF. Get its structure. Ask it questions and get answers cited to the page.**
 
-**Live demo: [docustruct.vercel.app](https://docustruct.vercel.app)** · API docs: [/docs](https://docustruct.vercel.app/docs)
+**Live demo: [docustruct-emmy.vercel.app](https://docustruct-emmy.vercel.app)** · API docs: [/docs](https://docustruct-emmy.vercel.app/docs) · Try a question: [fault code 02](https://docustruct-emmy.vercel.app/?ask=What+does+fault+code+02+mean+and+how+is+it+fixed%3F)
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
@@ -50,7 +50,7 @@ All document endpoints take an `X-Client-Id` header (a UUID the frontend stores 
 | `GET` | `/health` | Storage backend and whether the model is configured |
 
 ```bash
-curl -X POST https://docustruct.vercel.app/api/documents/<id>/ask \
+curl -X POST https://docustruct-emmy.vercel.app/api/documents/<id>/ask \
   -H "X-Client-Id: 3f0c8f9e-5b1a-4c55-9f2e-0d8f6b2a1c77" -H "Content-Type: application/json" \
   -d '{"question": "What is the maximum PV input voltage?"}'
 ```
